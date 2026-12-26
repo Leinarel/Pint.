@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Intip File MediaFire</title>
+<style>
+:root{--bg:#e9eef8;--card:#fff;--ink:#101b36;--mut:#5a6787;--blue:#1d4ed8;--fire:#c2410c;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1427;--card:#172142;--ink:#eaf0ff;--mut:#9dabce;--blue:#7ea2ff;--fire:#fb8c4a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 ui-monospace,Consolas,monospace;padding:32px 16px}
+main{max-width:640px;margin:auto}
+h1{font-size:1.8rem;margin:0 0 16px}
+form{display:flex;flex-wrap:wrap;gap:8px}
+input{flex:1;min-width:200px;padding:12px;border:2px solid var(--blue);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+button,.btn{padding:11px 16px;border:2px solid var(--blue);border-radius:8px;background:var(--blue);color:var(--bg);font:inherit;cursor:pointer;text-decoration:none}
+.alt{background:transparent;color:var(--blue)}
+.dl{background:var(--fire);border-color:var(--fire)}
+section,li{background:var(--card);border-radius:12px;padding:16px;margin-top:16px;overflow-wrap:anywhere}
+ul{list-style:none;padding:0}li{margin-top:8px;padding:12px;cursor:pointer}
+img,video,audio,iframe{width:100%;border:0;border-radius:8px;margin-bottom:12px}
+iframe{height:65vh;background:#fff}
+.meta{color:var(--mut)}.row{display:flex;flex-wrap:wrap;gap:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>Intip file MediaFire</h1>
+<form id="f"><input id="q" placeholder="Tempel link file atau folder" required aria-label="Link MediaFire"><button>Lihat</button></form>
+<div id="out" aria-live="polite"></div>
+<div id="hist"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+function el(tag, props = {}, kids = []) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids); return e;
+}
+const size = n => { n = +n; const u = ['B','KB','MB','GB']; let i = 0; while (n >= 1024 && i < 3) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + ' ' + u[i]; };
+async function get(url) {
+  const r = await fetch(url), d = await r.json();
+  if (!r.ok) throw new Error(d.error);
+  return d;
+}
+function parse(link) {
+  const m = link.match(/mediafire\.com\/(file|file_premium|view|download|folder)\/([a-z0-9]+)/i)
+    || link.match(/mediafire\.com\/()\?([a-z0-9]+)/i);
+  return m && { folder: m[1] === 'folder', key: m[2] };
+}
+function history() {
+  try { return JSON.parse(localStorage.mfh || '[]'); } catch { return []; }
+}
+function drawHistory() {
+  const h = history();
+  $('hist').replaceChildren(...(h.length ? [el('h3', { textContent: 'Terakhir dilihat' }),
+    el('ul', {}, h.map(x => el('li', {}, [el('button', { className: 'alt', textContent: x.name, onclick: () => show(x.key) })])))] : []));
+}
+function preview(name, src) {
+  const x = name.split('.').pop().toLowerCase();
+  if (/^(jpe?g|png|gif|webp)$/.test(x)) return el('img', { src, alt: name });
+  if (/^(mp4|webm)$/.test(x)) return el('video', { src, controls: true });
+  if (/^(mp3|wav|ogg|m4a)$/.test(x)) return el('audio', { src, controls: true });
+  if (/^(pdf|txt|md|json|csv)$/.test(x)) return el('iframe', { src, title: name });
+  return el('p', { className: 'meta', textContent: 'Tipe .' + x + ' tidak bisa dipratinjau, tapi tetap bisa diunduh.' });
+}
+async function show(key, folder) {
+  const out = $('out');
+  out.replaceChildren(el('p', { textContent: 'Memuat…' }));
+  try {
+    if (folder) {
+      const files = await get('/api/folder?key=' + key);
+      out.replaceChildren(el('ul', {}, files.length ? files.map(f =>
+        el('li', {}, [el('button', { className: 'alt', textContent: f.filename + ' (' + size(f.size) + ')', onclick: () => show(f.quickkey) })]))
+        : [el('li', { textContent: 'Folder ini tidak berisi file.' })]));
+      return;
+    }
+    const f = await get('/api/info?key=' + key);
+    const page = 'https://www.mediafire.com/file/' + key + '/file';
+    const copy = el('button', { className: 'alt', textContent: 'Salin link', onclick: async () => {
+      try { await navigator.clipboard.writeText(page); copy.textContent = 'Link disalin'; } catch { prompt('Salin link ini', page); }
+    } });
+    out.replaceChildren(el('section', {}, [
+      preview(f.filename, '/api/stream?key=' + key),
+      el('h2', { textContent: f.filename }),
+      el('p', { className: 'meta', textContent: size(f.size) + ', diunggah ' + f.created + ', ' + (f.downloads || 0) + ' kali diunduh' }),
+      el('div', { className: 'row' }, [
+        el('a', { className: 'btn dl', href: '/api/stream?dl=1&key=' + key, textContent: 'Unduh file' }),
+        copy,
+        el('a', { className: 'btn alt', href: page, target: '_blank', rel: 'noopener', textContent: 'Buka di MediaFire' })
+      ])
+    ]));
+    try { localStorage.mfh = JSON.stringify([{ key, name: f.filename }, ...history().filter(x => x.key !== key)].slice(0, 5)); } catch {}
+    drawHistory();
+  } catch (e) {
+    out.replaceChildren(el('section', { textContent: e.message }));
+  }
+}
+$('f').onsubmit = e => {
+  e.preventDefault();
+  const p = parse($('q').value.trim());
+  if (p) show(p.key, p.folder);
+  else $('out').replaceChildren(el('section', { textContent: 'Itu bukan link MediaFire. Contoh: https://www.mediafire.com/file/abc123/nama.zip/file' }));
+};
+drawHistory();
+</script>
+</body>
+</html>
